@@ -4,7 +4,9 @@ Detector, gaze, voice and the selection manager choose an object;
 ``pick_trigger_node`` turns its class into a slot label and
 ``arm_controller_node`` sends it to the Arduino. The motion planner and
 workspace calibration are not started. The arm serial port comes from
-``robot.yaml``.
+``robot.yaml``. With ``arm:=false`` the arm controller is left out, so this
+file can run on a laptop while ``robot.launch.py`` runs it on the Pi
+(``docs/split_compute.md``).
 """
 
 from __future__ import annotations
@@ -80,6 +82,11 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument("gaze_camera_device", default_value=""),
             DeclareLaunchArgument("gaze_camera_backend", default_value="auto"),
             DeclareLaunchArgument("auto_pick", default_value="true"),
+            DeclareLaunchArgument(
+                "arm",
+                default_value="true",
+                description="false when arm_controller_node runs on the Pi",
+            ),
             node(
                 "assistant_perception",
                 "workspace_camera_node",
@@ -173,6 +180,7 @@ def generate_launch_description() -> LaunchDescription:
                 "arm_controller_node",
                 "arm_controller_node",
                 ["robot.yaml"],
+                condition=IfCondition(LaunchConfiguration("arm")),
             ),
         ]
     )
