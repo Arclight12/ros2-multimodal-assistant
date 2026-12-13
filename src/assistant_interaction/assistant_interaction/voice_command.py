@@ -5,13 +5,22 @@ from __future__ import annotations
 import re
 
 DEFAULT_ALIASES: dict[str, tuple[str, ...]] = {
+    "sharpener": ("sharpener", "pencil sharpener", "cutter", "softener", "shop nor", "shopner", "sharpner"),
+
+    "eraser": ("eraser", "rubber"),
+    "thermocol": ("thermocol", "foam", "white block", "thermocol block"),
+    "block_a": ("block a", "cube a", "box a", "letter a", "item a", "object a", "ay", "eh"),
+    "block_b": ("block b", "cube b", "box b", "letter b", "item b", "object b", "objective", "b", "be", "bee"),
+    "block_c": ("block c", "cube c", "box c", "letter c", "item c", "object c", "c", "see", "sea", "si"),
     "cup": ("cup", "mug"),
     "water_bottle": ("water bottle", "bottle"),
     "book": ("book",),
     "pen": ("pen",),
     "phone": ("phone", "mobile", "cell phone"),
     "ball": ("ball",),
+    "toy": ("toy",),
 }
+
 
 
 def match_class(

@@ -1,7 +1,7 @@
 object_detector_node:
   ros__parameters:
     object_model_path: "models/object_detection/object_detector.pt"
-    object_detection_confidence: 0.55
+    object_detection_confidence: 0.10
     max_detections: 20
     mock_detection_fps: 5.0
 
@@ -15,4 +15,6 @@ calibration_node:
   ros__parameters:
     calibration_path: "~/.ros/ros2_multimodal_assistant/workspace_calibration.json"
     aruco_dictionary: "DICT_4X4_50"
+    # Corner order: [top_left, top_right, bottom_right, bottom_left]
+    # Physical markers: ID 0=Top-Left, ID 1=Top-Right, ID 2=Bottom-Right, ID 3=Bottom-Left
     marker_ids: [0, 1, 2, 3]

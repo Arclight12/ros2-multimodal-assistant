@@ -1,4 +1,10 @@
-"""Hardware-isolated arm command adapter with deterministic mock mode."""
+"""Hardware-isolated arm command adapter with deterministic mock mode.
+
+Every frame built by :mod:`arm_protocol` goes out one command at a time. The
+commands behave the same way, including ``pick`` (``D,<slot>``): each waits for
+the Arduino's ``OK`` / ``CYCLE_COMPLETE`` or ``ERR,<reason>`` / ``CYCLE_ABORTED``
+before another command is accepted, and reports it on ``/arm/done`` as ``<id>``
+or ``<id>:error``. Progress lines (``PICKUP_START`` ...) are ignored."""
 
 from __future__ import annotations
 
@@ -43,6 +49,7 @@ class ArmControllerNode(Node):
         self._status = "unavailable"
         self._opened_at = 0.0
         self._pending: deque = deque()
+        self._rx = b""
         self._status_publisher = self.create_publisher(String, "/arm/status", 10)
         self._done_publisher = self.create_publisher(String, "/arm/done", 10)
         self._subscription = self.create_subscription(
@@ -77,6 +84,7 @@ class ArmControllerNode(Node):
             self.get_logger().error(f"Unable to open arm serial port: {exc}")
             return
         self._opened_at = time.monotonic()
+        self._rx = b""
         self._status = "connecting"
 
     def _on_command(self, message: String) -> None:
@@ -104,18 +112,40 @@ class ArmControllerNode(Node):
             self.get_logger().error("Rejected arm command: hardware is unavailable.")
             self._publish_done(command_id, ok=False)
             return
+        if command.get("command") == "stop":
+            # The Arduino never replies to a freeze; the command it interrupts
+            # answers ERR,stopped instead. So a stop is acknowledged here and
+            # must not join the queue of commands waiting for a reply.
+            self._serial.write(frame.encode("ascii"))
+            self._serial.flush()
+            self._publish_done(command_id, ok=True)
+            return
+        if self._pending:
+            # The firmware discards everything but 'x' while a move runs, so a
+            # second command would never be answered and would shift every
+            # later OK onto the wrong id. Refuse it instead.
+            self.get_logger().error("Rejected arm command: previous one still running.")
+            self._publish_done(command_id, ok=False)
+            return
         self._pending.append(command_id)
+        self.get_logger().info(f"Sending serial command to arm: {frame.strip()!r}")
         self._serial.write(frame.encode("ascii"))
+        self._serial.flush()
 
     def _poll(self) -> None:
         """Read Arduino replies and watch for the boot handshake."""
         if self._serial is None:
             return
         try:
-            while self._serial.in_waiting:
-                # shortcut: a partial line is dropped on read timeout.
-                line = self._serial.readline().decode("ascii", "ignore")
-                self._handle_line(line.strip())
+            waiting = self._serial.in_waiting
+            if waiting:
+                # Buffer raw bytes so a reply split across reads is not lost.
+                self._rx += self._serial.read(waiting)
+            while b"\n" in self._rx:
+                raw, self._rx = self._rx.split(b"\n", 1)
+                self._handle_line(raw.decode("ascii", "ignore").strip())
+            if len(self._rx) > 256:  # no newline in a long run: line noise
+                self._rx = b""
         except (OSError, serial.SerialException) as exc:
             self.get_logger().error(f"Arm serial link lost: {exc}")
             self._serial.close()
@@ -135,11 +165,27 @@ class ArmControllerNode(Node):
 
     def _handle_line(self, line: str) -> None:
         """React to one Arduino reply line."""
-        if line == "READY":
+        if not line:
+            return
+        self.get_logger().info(f"Arduino replied: {line}")
+        if line in ("READY", "ARM_READY"):
             self._status = "available"
             self.get_logger().info("Arm hardware is ready.")
-        elif line == "OK" and self._pending:
+        elif line in ("OK", "CYCLE_COMPLETE") and self._pending:
             self._publish_done(self._pending.popleft(), ok=True)
+        elif line == "CYCLE_ABORTED":
+            self.get_logger().error("Arduino aborted the pick cycle.")
+            if self._pending:
+                self._publish_done(self._pending.popleft(), ok=False)
+        elif line == "ERR,bad_calibration":
+            self.get_logger().error("Arduino refused its calibration; arm disabled.")
+            self._status = "unavailable"
+        elif line == "ERR,pca9685_not_found":
+            self.get_logger().error(
+                "PCA9685 servo driver board not detected on I2C (0x40)! "
+                "Check PCA9685 power supply and wiring: VCC (5V), GND, SDA (A4), SCL (A5)."
+            )
+            self._status = "unavailable"
         elif line.startswith("ERR"):
             self.get_logger().error(f"Arduino reported: {line}")
             if self._pending:
